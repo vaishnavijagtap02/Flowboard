@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
-import { useUIStore } from "@/stores/uiStore";
+import { useUIStore, useHydratedTheme } from "@/stores/uiStore";
 import { ARCHITECTURE_TEMPLATES } from "@/lib/templates";
 import { getApiAuthHeaders } from "@/lib/clientAuth";
 
@@ -38,7 +38,7 @@ interface BoardItem {
 export default function DashboardPage() {
   const router = useRouter();
   const { user, signOut, isConfigured, loading: authLoading } = useAuth();
-  const theme = useUIStore((s) => s.theme);
+  const theme = useHydratedTheme();
   const toggleTheme = useUIStore((s) => s.toggleTheme);
 
   const [boards, setBoards] = useState<BoardItem[]>([]);

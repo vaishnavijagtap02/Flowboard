@@ -1,5 +1,5 @@
 // CanvasArea — Main React Flow canvas wrapper.
-// Handles drag-to-add, node/edge events, viewport tracking, keyboard shortcuts,
+// Handles drag-to-add, node/edge events, viewport tracking, keyboard shortcuts (Undo/Redo/Save/Chat/Add),
 // scoped localStorage + server autosave, and empty state blueprint prompt.
 
 "use client";
@@ -21,10 +21,11 @@ import { nodeTypes } from "@/components/canvas/nodes";
 import { edgeTypes } from "@/components/edges/SemanticEdge";
 import { FloatingNodePalette } from "@/components/canvas/FloatingNodePalette";
 import { useCanvasStore } from "@/stores/canvasStore";
-import { useUIStore } from "@/stores/uiStore";
+import { useUIStore, useHydratedTheme } from "@/stores/uiStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useAuth } from "@/context/AuthContext";
 import { getApiAuthHeaders, getLocalWorkspaceId } from "@/lib/clientAuth";
+import { syncBoardToServer } from "@/lib/boardSync";
 import type { FlowNode, FlowEdge, ViewportState } from "@/types/canvas";
 import type { NodeType } from "@/types/semantic";
 import { NODE_TYPE_CONFIG, AUTO_SAVE_DEBOUNCE_MS } from "@/lib/constants";
@@ -82,6 +83,9 @@ export function CanvasArea({
   const setSaveStatus = useCanvasStore((s) => s.setSaveStatus);
   const saveToLocalStorage = useCanvasStore((s) => s.saveToLocalStorage);
   const loadFromLocalStorage = useCanvasStore((s) => s.loadFromLocalStorage);
+  const undo = useCanvasStore((s) => s.undo);
+  const redo = useCanvasStore((s) => s.redo);
+  const saveNow = useCanvasStore((s) => s.saveNow);
 
   // UI store
   const selectNode = useUIStore((s) => s.selectNode);
@@ -95,7 +99,6 @@ export function CanvasArea({
   const userScope = user?.id || getLocalWorkspaceId();
 
   // BUG-24 & BUG-02 fix: Coordinated single-shot initialization per boardId / demo mode.
-  // Never re-runs on nodes.length changes, preventing template resets and overwrites.
   useEffect(() => {
     if (!isDemo && authLoading) return;
 
@@ -171,7 +174,6 @@ export function CanvasArea({
         }
 
         if (cancelled) return;
-        // Fallback to board-scoped localStorage draft if server unavailable
         useChatStore.getState().clearMessages();
         const loadedDraft = loadFromLocalStorage(boardId);
         if (!loadedDraft) {
@@ -250,32 +252,22 @@ export function CanvasArea({
       }
 
       setSaveStatus("saving");
-      try {
-        const authHeaders = await getApiAuthHeaders();
-        const messages = useChatStore.getState().messages;
-        const res = await fetch("/api/boards/save", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...authHeaders },
-          body: JSON.stringify({
-            boardId,
-            name: boardTitle,
-            canvasData: { nodes, edges, viewport },
-            chatData: { messages },
-            summary: "Auto-saved canvas changes",
-          }),
-        });
-        if (cancelled) return;
-        const data = await res.json();
-        if (res.ok && data.success) {
-          lastSavedFingerprintRef.current = fingerprint;
-          setSaveStatus("saved");
-        } else {
-          setSaveStatus("error");
-        }
-      } catch {
-        if (!cancelled) {
-          setSaveStatus("error");
-        }
+      const messages = useChatStore.getState().messages;
+      const result = await syncBoardToServer({
+        boardId,
+        name: boardTitle,
+        nodes,
+        edges,
+        viewport,
+        messages,
+        summary: "Auto-saved canvas changes",
+      });
+      if (cancelled) return;
+      if (result.success) {
+        lastSavedFingerprintRef.current = fingerprint;
+        setSaveStatus("saved");
+      } else {
+        setSaveStatus("error");
       }
     }, AUTO_SAVE_DEBOUNCE_MS);
 
@@ -295,23 +287,71 @@ export function CanvasArea({
     setSaveStatus,
   ]);
 
-  // Global Keyboard Shortcuts
+  // Flush pending local & keepalive server save when hiding/closing tab
+  useEffect(() => {
+    if (isDemo) return;
+    const handlePageHide = () => {
+      const state = useCanvasStore.getState();
+      if (state.saveStatus === "unsaved") {
+        state.saveToLocalStorage(state.boardId);
+        if (state.boardId && state.boardId !== "demo") {
+          void syncBoardToServer({
+            boardId: state.boardId,
+            name: state.boardTitle,
+            nodes: state.nodes,
+            edges: state.edges,
+            viewport: state.viewport,
+            messages: useChatStore.getState().messages,
+            summary: "Auto-saved before tab close",
+            keepalive: true,
+          });
+        }
+      }
+    };
+    window.addEventListener("pagehide", handlePageHide);
+    return () => window.removeEventListener("pagehide", handlePageHide);
+  }, [isDemo]);
+
+  // Global Keyboard Shortcuts (AI Chat, Undo, Redo, Save, Quick Node Add)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Skip if user is typing in an input or textarea
       const target = e.target as HTMLElement;
-      if (
+      const isEditingText =
         target.tagName === "INPUT" ||
         target.tagName === "TEXTAREA" ||
-        target.isContentEditable
-      ) {
-        return;
-      }
+        target.isContentEditable;
 
-      // Cmd+J or Ctrl+J to toggle AI Chat
+      // Cmd/Ctrl+J: Toggle AI Chat
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
         e.preventDefault();
         toggleChat();
+        return;
+      }
+
+      // Cmd/Ctrl+S: Save immediately
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (!isDemo) {
+          void saveNow("Manual save (shortcut)");
+        }
+        return;
+      }
+
+      if (isEditingText) return;
+
+      // Cmd/Ctrl+Z & Cmd/Ctrl+Shift+Z / Cmd/Ctrl+Y: Undo / Redo
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) {
+          redo();
+        } else {
+          undo();
+        }
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        redo();
         return;
       }
 
@@ -327,7 +367,7 @@ export function CanvasArea({
       };
 
       const matchedType = keyMap[e.key.toLowerCase()];
-      if (matchedType && reactFlowInstance.current && !e.metaKey && !e.ctrlKey) {
+      if (matchedType && reactFlowInstance.current && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const config = NODE_TYPE_CONFIG[matchedType];
         const centerX = window.innerWidth / 2;
         const centerY = window.innerHeight / 2;
@@ -358,7 +398,7 @@ export function CanvasArea({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [toggleChat, addNode, selectNode]);
+  }, [isDemo, toggleChat, saveNow, undo, redo, addNode, selectNode]);
 
   // Handle drag-over for toolbar drops
   const onDragOver = useCallback((event: React.DragEvent) => {
@@ -435,7 +475,7 @@ export function CanvasArea({
     [setViewport]
   );
 
-  const theme = useUIStore((s) => s.theme);
+  const theme = useHydratedTheme();
 
   return (
     <div ref={reactFlowWrapper} className="relative h-full w-full bg-background overflow-hidden transition-colors duration-200">

@@ -5,11 +5,11 @@
 
 import Link from "next/link";
 import { ArrowRight, Sun, Moon, Sparkles, LayoutDashboard } from "lucide-react";
-import { useUIStore } from "@/stores/uiStore";
+import { useUIStore, useHydratedTheme } from "@/stores/uiStore";
 import { useAuth } from "@/context/AuthContext";
 
 export function LandingNavbar() {
-  const theme = useUIStore((s) => s.theme);
+  const theme = useHydratedTheme();
   const toggleTheme = useUIStore((s) => s.toggleTheme);
   const { user } = useAuth();
 

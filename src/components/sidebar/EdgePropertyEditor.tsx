@@ -26,9 +26,9 @@ interface EdgePropertyEditorProps {
 }
 
 export function EdgePropertyEditor({ edge }: EdgePropertyEditorProps) {
-  const edges = useCanvasStore((s) => s.edges);
   const nodes = useCanvasStore((s) => s.nodes);
   const removeEdge = useCanvasStore((s) => s.removeEdge);
+  const updateEdgeData = useCanvasStore((s) => s.updateEdgeData);
   const clearSelection = useUIStore((s) => s.clearSelection);
 
   // Find connected nodes for display
@@ -36,27 +36,11 @@ export function EdgePropertyEditor({ edge }: EdgePropertyEditorProps) {
   const targetNode = nodes.find((n) => n.id === edge.target);
 
   const handleRelationshipChange = (relationship: EdgeRelationship) => {
-    const updatedEdges = edges.map((e) =>
-      e.id === edge.id
-        ? {
-            ...e,
-            data: { ...e.data, relationship },
-          }
-        : e
-    );
-    useCanvasStore.setState({ edges: updatedEdges });
+    updateEdgeData(edge.id, { relationship });
   };
 
-  const handleFieldChange = (field: string, value: string) => {
-    const updatedEdges = edges.map((e) =>
-      e.id === edge.id
-        ? {
-            ...e,
-            data: { ...e.data, [field]: value },
-          }
-        : e
-    ) as FlowEdge[];
-    useCanvasStore.setState({ edges: updatedEdges });
+  const handleFieldChange = (field: "label" | "protocol", value: string) => {
+    updateEdgeData(edge.id, { [field]: value });
   };
 
   const handleDelete = () => {

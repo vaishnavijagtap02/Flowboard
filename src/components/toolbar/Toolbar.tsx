@@ -22,26 +22,38 @@ import {
   Sun,
   Moon,
   Camera,
+  Undo2,
+  Redo2,
+  History,
+  GitBranch,
+  ArrowRight,
+  LayoutDashboard,
 } from "lucide-react";
-import { useUIStore } from "@/stores/uiStore";
+import { useUIStore, useHydratedTheme } from "@/stores/uiStore";
 import { useCanvasStore } from "@/stores/canvasStore";
 import { ARCHITECTURE_TEMPLATES } from "@/lib/templates";
 import { lintArchitecture } from "@/engine/linter";
 
-import { ArrowRight, LayoutDashboard } from "lucide-react";
-
 export function Toolbar({ isDemo = false }: { isDemo?: boolean }) {
-  const theme = useUIStore((s) => s.theme);
+  const theme = useHydratedTheme();
   const toggleTheme = useUIStore((s) => s.toggleTheme);
   const toggleChat = useUIStore((s) => s.toggleChat);
   const isChatOpen = useUIStore((s) => s.isChatOpen);
   const toggleLinter = useUIStore((s) => s.toggleLinter);
   const isLinterOpen = useUIStore((s) => s.isLinterOpen);
+  const toggleHistory = useUIStore((s) => s.toggleHistory);
+  const isHistoryOpen = useUIStore((s) => s.isHistoryOpen);
+  const openGitHubModal = useUIStore((s) => s.openGitHubModal);
   const openArtifactPanel = useUIStore((s) => s.openArtifactPanel);
   const openVisionModal = useUIStore((s) => s.openVisionModal);
 
   const boardId = useCanvasStore((s) => s.boardId);
   const saveStatus = useCanvasStore((s) => s.saveStatus);
+  const saveNow = useCanvasStore((s) => s.saveNow);
+  const undo = useCanvasStore((s) => s.undo);
+  const redo = useCanvasStore((s) => s.redo);
+  const canUndo = useCanvasStore((s) => s.past.length > 0);
+  const canRedo = useCanvasStore((s) => s.future.length > 0);
   const boardTitle = useCanvasStore((s) => s.boardTitle);
   const setBoardTitle = useCanvasStore((s) => s.setBoardTitle);
   const clearCanvas = useCanvasStore((s) => s.clearCanvas);
@@ -197,20 +209,25 @@ ${graph.edges.map((e) => `- ${e.source} --[${e.relationship}${e.protocol ? ` / $
             </button>
           )}
 
-          {/* BUG-25 fix: Sync indicator reflects real save state */}
-          <div
-            className="flex items-center gap-1.5 px-1.5 py-0.5 text-[10px] text-muted-foreground"
+          {/* BUG-25 fix: Sync indicator reflects real save state (click to save immediately) */}
+          <button
+            type="button"
+            onClick={() => {
+              if (!isDemo) void saveNow("Manual save");
+            }}
+            disabled={isDemo || saveStatus === "saving"}
+            className="flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-secondary/50 transition-colors disabled:hover:bg-transparent"
             title={
               isDemo
                 ? "Sandbox mode — changes are kept in memory"
                 : saveStatus === "error"
-                  ? "Failed to sync changes to server (saved locally)"
+                  ? "Failed to sync changes to server — click to retry"
                   : saveStatus === "saving"
                     ? "Syncing changes to workspace..."
                     : saveStatus === "unsaved"
-                      ? "Unsaved edits pending autosave"
+                      ? "Unsaved edits — click or press Ctrl+S to save now"
                       : boardId
-                        ? "All changes synced to server workspace"
+                        ? "All changes synced — click to save revision"
                         : "Auto-saved in local workspace"
             }
           >
@@ -236,7 +253,7 @@ ${graph.edges.map((e) => `- ${e.source} --[${e.relationship}${e.protocol ? ` / $
                       ? "Unsaved"
                       : "Saved"}
             </span>
-          </div>
+          </button>
         </div>
       </div>
 
@@ -293,6 +310,29 @@ ${graph.edges.map((e) => `- ${e.source} --[${e.relationship}${e.protocol ? ` / $
               </div>
             </div>
           )}
+        </div>
+
+        {/* Undo / Redo */}
+        <div className="hidden sm:flex items-center rounded-lg border border-border bg-card overflow-hidden">
+          <button
+            onClick={undo}
+            disabled={!canUndo}
+            className="p-1.5 text-foreground/80 hover:bg-secondary/60 disabled:opacity-35 disabled:pointer-events-none transition-colors"
+            title="Undo (Ctrl+Z)"
+            aria-label="Undo"
+          >
+            <Undo2 size={13} />
+          </button>
+          <div className="h-4 w-px bg-border" />
+          <button
+            onClick={redo}
+            disabled={!canRedo}
+            className="p-1.5 text-foreground/80 hover:bg-secondary/60 disabled:opacity-35 disabled:pointer-events-none transition-colors"
+            title="Redo (Ctrl+Shift+Z)"
+            aria-label="Redo"
+          >
+            <Redo2 size={13} />
+          </button>
         </div>
 
         {/* Auto Layout (Dagre) Button */}
@@ -356,6 +396,32 @@ ${graph.edges.map((e) => `- ${e.source} --[${e.relationship}${e.protocol ? ` / $
         >
           <FileCode size={13} className="text-primary" />
           <span className="hidden sm:inline">Artifacts</span>
+        </button>
+
+        {/* Version History Button */}
+        {!isDemo && (
+          <button
+            onClick={toggleHistory}
+            className={`flex items-center gap-1.5 rounded-lg border border-border px-2 py-1.5 text-xs font-medium transition-colors ${
+              isHistoryOpen
+                ? "bg-secondary text-foreground"
+                : "bg-card text-foreground/80 hover:bg-secondary/60"
+            }`}
+            title="Version history & snapshots"
+          >
+            <History size={13} className="text-primary" />
+            <span className="hidden xl:inline">History</span>
+          </button>
+        )}
+
+        {/* GitHub Sync / PR Button */}
+        <button
+          onClick={openGitHubModal}
+          className="flex items-center gap-1.5 rounded-lg border border-border bg-card px-2 py-1.5 text-xs font-medium text-foreground/80 hover:bg-secondary/60 transition-colors"
+          title="Import from GitHub or Open Architecture PR"
+        >
+          <GitBranch size={13} className="text-primary" />
+          <span className="hidden xl:inline">GitHub</span>
         </button>
 
         {/* AI Copilot Button (Ice Blue AI highlight) */}

@@ -13,6 +13,8 @@ import { PropertySidebar } from "@/components/sidebar/PropertySidebar";
 import { ChatPanel } from "@/components/chat/ChatPanel";
 import { ArtifactPanel } from "@/components/artifacts/ArtifactPanel";
 import { ArchitectureHealthDrawer } from "@/components/inspector/ArchitectureHealthDrawer";
+import { VersionHistoryDrawer } from "@/components/inspector/VersionHistoryDrawer";
+import { GitHubModal } from "@/components/github/GitHubModal";
 import { VisionUploadModal } from "@/components/canvas/VisionUploadModal";
 
 function BoardWorkspace() {
@@ -45,6 +47,12 @@ function BoardWorkspace() {
 
       {/* Architecture Linter & Health inspector (slide-over drawer) */}
       <ArchitectureHealthDrawer />
+
+      {/* Version History & Rollback drawer */}
+      <VersionHistoryDrawer />
+
+      {/* GitHub Sync & Pull Request modal */}
+      <GitHubModal />
 
       {/* Multimodal Architecture Scanner from Screenshot modal */}
       <VisionUploadModal />

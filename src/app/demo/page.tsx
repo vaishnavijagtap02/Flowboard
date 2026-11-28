@@ -9,6 +9,7 @@ import { PropertySidebar } from "@/components/sidebar/PropertySidebar";
 import { ChatPanel } from "@/components/chat/ChatPanel";
 import { ArtifactPanel } from "@/components/artifacts/ArtifactPanel";
 import { ArchitectureHealthDrawer } from "@/components/inspector/ArchitectureHealthDrawer";
+import { GitHubModal } from "@/components/github/GitHubModal";
 import { VisionUploadModal } from "@/components/canvas/VisionUploadModal";
 import { useCanvasStore } from "@/stores/canvasStore";
 import { Sparkles, ArrowRight, RotateCcw, X } from "lucide-react";
@@ -89,6 +90,9 @@ export default function DemoPage() {
 
       {/* Architecture Linter & Health drawer */}
       <ArchitectureHealthDrawer />
+
+      {/* GitHub Sync & Pull Request modal */}
+      <GitHubModal />
 
       {/* Multimodal Architecture Scanner from Screenshot modal */}
       <VisionUploadModal />

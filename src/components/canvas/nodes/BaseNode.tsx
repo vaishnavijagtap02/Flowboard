@@ -56,19 +56,22 @@ function BaseNodeComponent({ id, data, selected }: BaseNodeProps) {
   const handleDuplicate = (e: React.MouseEvent) => {
     e.stopPropagation();
     const newId = `${data.type}-${nanoid(6)}`;
-    const posX = typeof (data as Record<string, unknown>).x === "number" ? ((data as Record<string, unknown>).x as number) : 140;
-    const posY = typeof (data as Record<string, unknown>).y === "number" ? ((data as Record<string, unknown>).y as number) : 140;
+    const original = useCanvasStore.getState().nodes.find((n) => n.id === id);
+    const posX = original?.position.x ?? 100;
+    const posY = original?.position.y ?? 100;
     const duplicatedNode: FlowNode = {
       id: newId,
       type: data.type,
       position: {
-        x: posX,
-        y: posY,
+        x: posX + 40,
+        y: posY + 40,
       },
       data: {
         ...data,
         id: newId,
         name: `${data.name} (Copy)`,
+        responsibilities: data.responsibilities ? [...data.responsibilities] : [],
+        properties: data.properties ? { ...data.properties } : undefined,
       },
     };
     addNode(duplicatedNode);
@@ -271,6 +274,10 @@ function areBaseNodePropsEqual(prev: BaseNodeProps, next: BaseNodeProps): boolea
   for (let i = 0; i < prevResp.length; i++) {
     if (prevResp[i] !== nextResp[i]) return false;
   }
+
+  const prevProps = JSON.stringify(p.properties || {});
+  const nextProps = JSON.stringify(n.properties || {});
+  if (prevProps !== nextProps) return false;
 
   return true;
 }

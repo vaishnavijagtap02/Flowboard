@@ -1,5 +1,6 @@
 // UI Store — Manages panel visibility, selection, transient UI state, and Midnight Navy & Ice Blue theme.
 
+import { useSyncExternalStore } from "react";
 import { create } from "zustand";
 import type { GeneratedArtifact } from "@/types/artifacts";
 
@@ -21,6 +22,8 @@ interface UIStore {
   isPropertySidebarOpen: boolean;
   isArtifactPanelOpen: boolean;
   isLinterOpen: boolean;
+  isHistoryOpen: boolean;
+  isGitHubModalOpen: boolean;
   isVisionModalOpen: boolean;
   activeArtifact: GeneratedArtifact | null;
 
@@ -33,11 +36,22 @@ interface UIStore {
   togglePropertySidebar: () => void;
   toggleLinter: () => void;
   setLinterOpen: (open: boolean) => void;
+  toggleHistory: () => void;
+  setHistoryOpen: (open: boolean) => void;
+  openGitHubModal: () => void;
+  closeGitHubModal: () => void;
   openArtifactPanel: () => void;
   closeArtifactPanel: () => void;
   openVisionModal: () => void;
   closeVisionModal: () => void;
   setActiveArtifact: (artifact: GeneratedArtifact | null) => void;
+}
+
+function readDomTheme(): AppTheme {
+  if (typeof document !== "undefined") {
+    return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+  }
+  return "light";
 }
 
 function applyThemeToDOM(theme: AppTheme) {
@@ -54,7 +68,7 @@ function applyThemeToDOM(theme: AppTheme) {
   }
 }
 
-export const useUIStore = create<UIStore>((set, get) => ({
+export const useUIStore = create<UIStore>((set) => ({
   // ─── Initial State ──────────────────────────────────────────────────────
   theme: "light",
   selectedNodeId: null,
@@ -63,12 +77,15 @@ export const useUIStore = create<UIStore>((set, get) => ({
   isPropertySidebarOpen: true,
   isArtifactPanelOpen: false,
   isLinterOpen: false,
+  isHistoryOpen: false,
+  isGitHubModalOpen: false,
   isVisionModalOpen: false,
   activeArtifact: null,
 
   // ─── Theme Actions ──────────────────────────────────────────────────────
   toggleTheme: () => {
-    const nextTheme = get().theme === "light" ? "dark" : "light";
+    const current = readDomTheme();
+    const nextTheme = current === "light" ? "dark" : "light";
     applyThemeToDOM(nextTheme);
     set({ theme: nextTheme });
   },
@@ -114,11 +131,39 @@ export const useUIStore = create<UIStore>((set, get) => ({
   },
 
   toggleLinter: () => {
-    set((state) => ({ isLinterOpen: !state.isLinterOpen }));
+    set((state) => ({
+      isLinterOpen: !state.isLinterOpen,
+      isHistoryOpen: !state.isLinterOpen ? false : state.isHistoryOpen,
+    }));
   },
 
   setLinterOpen: (open) => {
-    set({ isLinterOpen: open });
+    set((state) => ({
+      isLinterOpen: open,
+      isHistoryOpen: open ? false : state.isHistoryOpen,
+    }));
+  },
+
+  toggleHistory: () => {
+    set((state) => ({
+      isHistoryOpen: !state.isHistoryOpen,
+      isLinterOpen: !state.isHistoryOpen ? false : state.isLinterOpen,
+    }));
+  },
+
+  setHistoryOpen: (open) => {
+    set((state) => ({
+      isHistoryOpen: open,
+      isLinterOpen: open ? false : state.isLinterOpen,
+    }));
+  },
+
+  openGitHubModal: () => {
+    set({ isGitHubModalOpen: true });
+  },
+
+  closeGitHubModal: () => {
+    set({ isGitHubModalOpen: false });
   },
 
   openArtifactPanel: () => {
@@ -141,3 +186,26 @@ export const useUIStore = create<UIStore>((set, get) => ({
     set({ activeArtifact: artifact });
   },
 }));
+
+function subscribeTheme(listener: () => void) {
+  const unsubStore = useUIStore.subscribe(listener);
+  if (typeof document === "undefined" || typeof MutationObserver === "undefined") {
+    return unsubStore;
+  }
+  const observer = new MutationObserver(() => listener());
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme"],
+  });
+  return () => {
+    unsubStore();
+    observer.disconnect();
+  };
+}
+
+/**
+ * Hydration-safe hook that stays synced with layout.tsx's pre-paint localStorage theme script.
+ */
+export function useHydratedTheme(): AppTheme {
+  return useSyncExternalStore(subscribeTheme, readDomTheme, () => "light");
+}

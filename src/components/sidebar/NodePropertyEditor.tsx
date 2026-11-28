@@ -49,9 +49,12 @@ export function NodePropertyEditor({ node }: NodePropertyEditorProps) {
   const sendMessage = useChatStore((s) => s.sendMessage);
 
   const [newResponsibility, setNewResponsibility] = useState("");
+  const [newPropKey, setNewPropKey] = useState("");
+  const [newPropValue, setNewPropValue] = useState("");
   const [copiedId, setCopiedId] = useState(false);
 
   const config = NODE_TYPE_CONFIG[node.data.type] || NODE_TYPE_CONFIG.service;
+  const propertyEntries = Object.entries(node.data.properties ?? {});
 
   const handleChange = (field: string, value: string) => {
     updateNodeData(node.id, { [field]: value });
@@ -80,6 +83,36 @@ export function NodePropertyEditor({ node }: NodePropertyEditorProps) {
     const current = node.data.responsibilities ?? [];
     updateNodeData(node.id, {
       responsibilities: current.filter((_, i) => i !== index),
+    });
+  };
+
+  const handlePropertyValueChange = (key: string, value: string) => {
+    updateNodeData(node.id, {
+      properties: {
+        ...(node.data.properties ?? {}),
+        [key]: value,
+      },
+    });
+  };
+
+  const addProperty = () => {
+    const key = newPropKey.trim();
+    if (!key) return;
+    updateNodeData(node.id, {
+      properties: {
+        ...(node.data.properties ?? {}),
+        [key]: newPropValue.trim(),
+      },
+    });
+    setNewPropKey("");
+    setNewPropValue("");
+  };
+
+  const removeProperty = (key: string) => {
+    const nextProps = { ...(node.data.properties ?? {}) };
+    delete nextProps[key];
+    updateNodeData(node.id, {
+      properties: Object.keys(nextProps).length > 0 ? nextProps : undefined,
     });
   };
 
@@ -251,6 +284,81 @@ export function NodePropertyEditor({ node }: NodePropertyEditorProps) {
             <button
               onClick={addResponsibility}
               className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-primary-foreground hover:opacity-90 transition-opacity"
+            >
+              <Plus size={14} />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Custom Properties (ports, replicas, region, etc.) */}
+      <div>
+        <div className="flex items-center justify-between mb-1">
+          <label className="block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            Runtime Properties
+          </label>
+          {node.data.properties?.port === undefined && (
+            <button
+              type="button"
+              onClick={() => handlePropertyValueChange("port", "8080")}
+              className="text-[9px] text-ai hover:underline font-medium"
+            >
+              + port
+            </button>
+          )}
+        </div>
+        <div className="space-y-1.5">
+          {propertyEntries.map(([key, val]) => (
+            <div
+              key={key}
+              className="flex items-center gap-1.5 rounded-lg bg-secondary/30 px-2 py-1 border border-border"
+            >
+              <span className="font-mono text-[10px] text-muted-foreground shrink-0 max-w-[85px] truncate">
+                {key}
+              </span>
+              <input
+                type="text"
+                value={val}
+                onChange={(e) => handlePropertyValueChange(key, e.target.value)}
+                className="flex-1 min-w-0 bg-transparent text-[11px] font-mono text-foreground focus:outline-none border-b border-transparent focus:border-primary px-1"
+              />
+              <button
+                type="button"
+                onClick={() => removeProperty(key)}
+                className="text-muted-foreground hover:text-destructive transition-colors shrink-0"
+                title={`Remove ${key}`}
+              >
+                <X size={11} />
+              </button>
+            </div>
+          ))}
+
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={newPropKey}
+              onChange={(e) => setNewPropKey(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") addProperty();
+              }}
+              className="w-24 rounded-lg border border-border bg-secondary/20 px-2 py-1.5 text-[11px] font-mono text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:outline-none"
+              placeholder="key (port)"
+            />
+            <input
+              type="text"
+              value={newPropValue}
+              onChange={(e) => setNewPropValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") addProperty();
+              }}
+              className="flex-1 min-w-0 rounded-lg border border-border bg-secondary/20 px-2 py-1.5 text-[11px] font-mono text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:outline-none"
+              placeholder="value (8080)"
+            />
+            <button
+              type="button"
+              onClick={addProperty}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground hover:opacity-90 transition-opacity"
+              title="Add property"
             >
               <Plus size={14} />
             </button>
