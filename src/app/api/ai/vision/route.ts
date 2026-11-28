@@ -12,8 +12,10 @@ import type { AIMutationPlan } from "@/types/mutations";
 
 export const maxDuration = 45;
 
+// BUG-13 fix: Add server-side image size limit (10 MB base64 ≈ 13.3M chars)
+const MAX_IMAGE_SIZE = 14 * 1024 * 1024; // ~10 MB in base64
 const VisionRequestSchema = z.object({
-  image: z.string().min(10, "Image data is required"),
+  image: z.string().min(10, "Image data is required").max(MAX_IMAGE_SIZE, "Image exceeds 10 MB limit"),
   mimeType: z.string().default("image/png"),
   hint: z.string().max(500).optional(),
 });
@@ -117,7 +119,7 @@ export async function POST(req: Request) {
       if (hintLower.includes("payment") || hintLower.includes("checkout")) {
         plan = {
           explanation:
-            "[DEMO SCANNER — Simulated Vision Analysis (OPENAI_API_KEY Unconfigured)]\n\nIdentified a microservices checkout topology with asynchronous payments, distributed event bus, and database persistence.",
+            "[DEMO SCANNER — Simulated Vision Analysis (AI API Key Unconfigured)]\n\nIdentified a microservices checkout topology with asynchronous payments, distributed event bus, and database persistence.",
           mutations: [
             {
               action: "ADD_NODE",
@@ -229,7 +231,7 @@ export async function POST(req: Request) {
       } else {
         plan = {
           explanation:
-            "[DEMO SCANNER — Simulated Vision Analysis (OPENAI_API_KEY Unconfigured)]\n\nDetected an enterprise tiered topology from the screenshot: Ingress Gateway, Core Microservice with low-latency Redis cache, Message Queue, and Sharded Relational Database.",
+            "[DEMO SCANNER — Simulated Vision Analysis (AI API Key Unconfigured)]\n\nDetected an enterprise tiered topology from the screenshot: Ingress Gateway, Core Microservice with low-latency Redis cache, Message Queue, and Sharded Relational Database.",
           mutations: [
             {
               action: "ADD_NODE",
@@ -362,7 +364,30 @@ export async function POST(req: Request) {
       rawText = rawText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
     }
 
-    const jsonParsed = JSON.parse(rawText);
+    // BUG-28 fix: Use the repair engine instead of raw JSON.parse so prose
+    // around the JSON doesn't cause a 500
+    let jsonParsed: unknown;
+    try {
+      jsonParsed = JSON.parse(rawText);
+    } catch {
+      // Fall back to the repair engine which can handle fences and prose
+      const { parseAndRepairMutationPlan } = await import("@/engine/mutationRepair");
+      const repaired = parseAndRepairMutationPlan(rawText);
+      if (repaired.success && repaired.plan) {
+        return Response.json({
+          success: true,
+          plan: repaired.plan,
+          meta: {
+            extractedNodes: repaired.plan.mutations.filter((m) => m.action === "ADD_NODE").length,
+            extractedEdges: repaired.plan.mutations.filter((m) => m.action === "ADD_EDGE").length,
+          },
+        });
+      }
+      return Response.json(
+        { error: "Failed to parse vision model output as JSON" },
+        { status: 502 }
+      );
+    }
     const planResult = AIMutationPlanSchema.safeParse(jsonParsed);
 
     if (!planResult.success) {
@@ -384,10 +409,11 @@ export async function POST(req: Request) {
       },
     });
   } catch (err: unknown) {
+    // BUG-28 fix: Don't expose raw error messages to the client
     console.error("Vision OCR endpoint error:", err);
     return Response.json(
       {
-        error: err instanceof Error ? err.message : "Internal vision processing error",
+        error: "Internal vision processing error",
       },
       { status: 500 }
     );

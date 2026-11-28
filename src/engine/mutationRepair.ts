@@ -33,8 +33,11 @@ function sanitizeJsonString(raw: string): string {
     }
   }
 
-  // Remove single line comments // ...
-  cleaned = cleaned.replace(/\/\/[^"\n\r]*/g, "");
+  // BUG-07 fix: Only strip single-line comments that are NOT inside JSON string values.
+  // We do this by only removing // comments that appear outside of quoted strings.
+  // A simple safe approach: only strip // comments that start at beginning of line or after whitespace
+  // and are NOT preceded by a colon (which would indicate a URL like https://)
+  cleaned = cleaned.replace(/^(\s*)\/\/[^\n\r]*/gm, "$1");
 
   // Remove trailing commas in objects or arrays: e.g. { "a": 1, } -> { "a": 1 }
   cleaned = cleaned.replace(/,\s*([}\]])/g, "$1");
@@ -148,16 +151,27 @@ export function parseAndRepairMutationPlan(rawOutput: string): RepairResult {
   } catch (err) {
     // If still fails, try closing unclosed braces/brackets
     try {
+      // BUG-08 fix: Close brackets in the correct nesting order by scanning the string
+      // and tracking the stack of unclosed openers, then closing in reverse order.
       let patched = cleanedJson;
-      const openBraces = (patched.match(/\{/g) || []).length;
-      const closeBraces = (patched.match(/\}/g) || []).length;
-      if (openBraces > closeBraces) {
-        patched += "}".repeat(openBraces - closeBraces);
+      // Remove trailing commas that may cause parse failure
+      patched = patched.replace(/,\s*$/g, "");
+      const stack: string[] = [];
+      let inString = false;
+      let escape = false;
+      for (let i = 0; i < patched.length; i++) {
+        const ch = patched[i];
+        if (escape) { escape = false; continue; }
+        if (ch === "\\") { escape = true; continue; }
+        if (ch === '"') { inString = !inString; continue; }
+        if (inString) continue;
+        if (ch === "{" || ch === "[") stack.push(ch);
+        else if (ch === "}" && stack.length > 0 && stack[stack.length - 1] === "{") stack.pop();
+        else if (ch === "]" && stack.length > 0 && stack[stack.length - 1] === "[") stack.pop();
       }
-      const openBrackets = (patched.match(/\[/g) || []).length;
-      const closeBrackets = (patched.match(/\]/g) || []).length;
-      if (openBrackets > closeBrackets) {
-        patched += "]".repeat(openBrackets - closeBrackets);
+      // Close in reverse order of remaining openers
+      for (let i = stack.length - 1; i >= 0; i--) {
+        patched += stack[i] === "{" ? "}" : "]";
       }
       parsedRaw = JSON.parse(patched);
       warnings.push("Auto-closed unbalanced brackets in LLM JSON payload");

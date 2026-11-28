@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { ReactFlowProvider } from "@xyflow/react";
 import { Toolbar } from "@/components/toolbar/Toolbar";
@@ -15,16 +15,10 @@ import { Sparkles, ArrowRight, RotateCcw, X } from "lucide-react";
 
 export default function DemoPage() {
   const loadTemplate = useCanvasStore((s) => s.loadTemplate);
-  const nodes = useCanvasStore((s) => s.nodes);
   const [isBannerDismissed, setIsBannerDismissed] = useState(false);
 
-  // Pre-populate with the E-Commerce Microservices sample architecture if empty
-  useEffect(() => {
-    if (nodes.length === 0) {
-      loadTemplate("ecommerce");
-    }
-  }, [loadTemplate, nodes.length]);
-
+  // BUG-24 fix: Initial template load happens once inside CanvasArea(isDemo=true),
+  // without a nodes.length effect that would undo "Clear Canvas".
   const handleResetDemo = () => {
     loadTemplate("ecommerce");
   };
@@ -82,7 +76,7 @@ export default function DemoPage() {
 
           {/* Canvas takes remaining space */}
           <div className="flex-1 relative overflow-hidden">
-            <CanvasArea />
+            <CanvasArea isDemo={true} />
           </div>
 
           {/* Property sidebar (right) */}

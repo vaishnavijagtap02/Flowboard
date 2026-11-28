@@ -59,6 +59,17 @@ export async function POST(req: Request) {
 
     const { owner, repo, baseBranch, branchName, prTitle, boardName, graph, artifacts = [] } = parsed.data;
 
+    // BUG-23 fix: Explicitly require user token header on PR creation (return 401 instead of 500)
+    if (!tokenHeader) {
+      return Response.json(
+        {
+          error: "GitHub token required. Pass your personal access token in the 'x-github-token' header.",
+          code: "UNAUTHORIZED",
+        },
+        { status: 401 }
+      );
+    }
+
     // 1. Fetch base branch architecture if it exists to compute real diff
     let baseGraph: SemanticGraph = { nodes: [], edges: [] };
     try {

@@ -40,6 +40,8 @@ export function Toolbar({ isDemo = false }: { isDemo?: boolean }) {
   const openArtifactPanel = useUIStore((s) => s.openArtifactPanel);
   const openVisionModal = useUIStore((s) => s.openVisionModal);
 
+  const boardId = useCanvasStore((s) => s.boardId);
+  const saveStatus = useCanvasStore((s) => s.saveStatus);
   const boardTitle = useCanvasStore((s) => s.boardTitle);
   const setBoardTitle = useCanvasStore((s) => s.setBoardTitle);
   const clearCanvas = useCanvasStore((s) => s.clearCanvas);
@@ -195,13 +197,45 @@ ${graph.edges.map((e) => `- ${e.source} --[${e.relationship}${e.protocol ? ` / $
             </button>
           )}
 
-          {/* Sync indicator */}
+          {/* BUG-25 fix: Sync indicator reflects real save state */}
           <div
             className="flex items-center gap-1.5 px-1.5 py-0.5 text-[10px] text-muted-foreground"
-            title="Auto-saved in local workspace"
+            title={
+              isDemo
+                ? "Sandbox mode — changes are kept in memory"
+                : saveStatus === "error"
+                  ? "Failed to sync changes to server (saved locally)"
+                  : saveStatus === "saving"
+                    ? "Syncing changes to workspace..."
+                    : saveStatus === "unsaved"
+                      ? "Unsaved edits pending autosave"
+                      : boardId
+                        ? "All changes synced to server workspace"
+                        : "Auto-saved in local workspace"
+            }
           >
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-            <span className="hidden md:inline">Saved</span>
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                isDemo
+                  ? "bg-ai"
+                  : saveStatus === "error"
+                    ? "bg-destructive"
+                    : saveStatus === "saving" || saveStatus === "unsaved"
+                      ? "bg-amber-500 animate-pulse"
+                      : "bg-emerald-500"
+              }`}
+            />
+            <span className="hidden md:inline">
+              {isDemo
+                ? "Sandbox"
+                : saveStatus === "error"
+                  ? "Sync failed"
+                  : saveStatus === "saving"
+                    ? "Saving..."
+                    : saveStatus === "unsaved"
+                      ? "Unsaved"
+                      : "Saved"}
+            </span>
           </div>
         </div>
       </div>
@@ -275,7 +309,7 @@ ${graph.edges.map((e) => `- ${e.source} --[${e.relationship}${e.protocol ? ` / $
         <button
           onClick={openVisionModal}
           className="flex items-center gap-1.5 rounded-lg border border-ai/40 bg-ai/10 px-2.5 py-1.5 text-xs font-semibold text-ai hover:bg-ai/20 hover:border-ai transition-all shadow-sm active:scale-95"
-          title="Scan Architecture from Screenshot or Meeting Whiteboard (GPT-4o Vision)"
+          title="Scan Architecture from Screenshot or Meeting Whiteboard (AI Vision)"
         >
           <Camera size={13} className="text-ai" />
           <span className="hidden sm:inline">Scan Screenshot</span>

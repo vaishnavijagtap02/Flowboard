@@ -29,16 +29,25 @@ export function findFocalNodes(query: string, graph: SemanticGraph): string[] {
   const lowerQuery = query.toLowerCase();
   const matchedIds = new Set<string>();
 
+  // BUG-18 fix: Use word-boundary matching instead of substring includes
+  // to prevent short IDs like "api" from matching inside words like "rapid"
   for (const node of graph.nodes) {
     const idLower = node.id.toLowerCase();
     const nameLower = node.name.toLowerCase();
 
-    if (lowerQuery.includes(idLower) || lowerQuery.includes(nameLower)) {
+    const wordBoundaryMatch = (term: string) => {
+      if (term.length < 2) return false; // Skip single-char matches
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const regex = new RegExp(`\\b${escaped}\\b`, "i");
+      return regex.test(lowerQuery);
+    };
+
+    if (wordBoundaryMatch(idLower) || wordBoundaryMatch(nameLower)) {
       matchedIds.add(node.id);
       continue;
     }
 
-    if (node.technology && lowerQuery.includes(node.technology.toLowerCase())) {
+    if (node.technology && wordBoundaryMatch(node.technology.toLowerCase())) {
       matchedIds.add(node.id);
       continue;
     }

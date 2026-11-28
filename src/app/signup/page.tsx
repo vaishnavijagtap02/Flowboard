@@ -9,7 +9,7 @@ import { useAuth } from "@/context/AuthContext";
 
 export default function SignUpPage() {
   const router = useRouter();
-  const { signUp, signInAsGuest, isConfigured } = useAuth();
+  const { signUp, isConfigured } = useAuth();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -47,13 +47,12 @@ export default function SignUpPage() {
 
     setLoading(true);
     try {
-      const { error: signUpError, user: newUser } = await signUp(email, password);
+      const { error: signUpError, session: newSession } = await signUp(email, password);
       if (signUpError) {
         setError(signUpError.message);
+      } else if (!newSession) {
+        setSuccess("Account created! Please check your email inbox to confirm your account before signing in.");
       } else {
-        if (!newUser) {
-          signInAsGuest(email);
-        }
         setSuccess("Account created successfully! Taking you to dashboard...");
         setTimeout(() => {
           router.push("/dashboard");

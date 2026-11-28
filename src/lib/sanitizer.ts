@@ -89,6 +89,13 @@ function sanitizeNode(node: SemanticNode): { node: SemanticNode; redactionCount:
   let count = 0;
   const sanitized: SemanticNode = { ...node };
 
+  // BUG-10 fix: also sanitize node.name (secrets can appear there)
+  if (sanitized.name) {
+    const res = sanitizeText(sanitized.name);
+    sanitized.name = res.text;
+    count += res.redactionCount;
+  }
+
   if (sanitized.description) {
     const res = sanitizeText(sanitized.description);
     sanitized.description = res.text;
@@ -111,16 +118,16 @@ function sanitizeNode(node: SemanticNode): { node: SemanticNode; redactionCount:
 
   if (sanitized.properties && typeof sanitized.properties === "object") {
     const newProps: Record<string, string> = {};
+    // BUG-10b fix: Use exact key matching instead of substring includes
+    // to avoid over-redacting harmless keys like "author", "keyspace", "monkey"
+    const SENSITIVE_PROPERTY_KEYS = new Set([
+      "password", "passwd", "pwd", "secret", "api_key", "apikey",
+      "auth_token", "access_token", "private_key", "token", "key", "auth",
+    ]);
     for (const [key, val] of Object.entries(sanitized.properties)) {
       if (typeof val === "string") {
         const lowerKey = key.toLowerCase();
-        if (
-          lowerKey.includes("password") ||
-          lowerKey.includes("secret") ||
-          lowerKey.includes("token") ||
-          lowerKey.includes("key") ||
-          lowerKey.includes("auth")
-        ) {
+        if (SENSITIVE_PROPERTY_KEYS.has(lowerKey)) {
           newProps[key] = "[REDACTED_SECRET]";
           count++;
         } else {
@@ -133,6 +140,18 @@ function sanitizeNode(node: SemanticNode): { node: SemanticNode; redactionCount:
       }
     }
     sanitized.properties = newProps;
+  }
+
+  // Also sanitize any extra unknown string keys on the node record
+  const knownKeys = new Set([
+    "id", "type", "name", "description", "technology", "responsibilities", "properties",
+  ]);
+  for (const [k, v] of Object.entries(sanitized as unknown as Record<string, unknown>)) {
+    if (!knownKeys.has(k) && typeof v === "string") {
+      const res = sanitizeText(v);
+      (sanitized as unknown as Record<string, unknown>)[k] = res.text;
+      count += res.redactionCount;
+    }
   }
 
   return { node: sanitized, redactionCount: count };

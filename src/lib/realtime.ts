@@ -2,7 +2,7 @@
 // Real-time multiplayer collaboration engine powered by Supabase Realtime Channels.
 // Provides live mutation broadcasting, peer cursor tracking, and presence state.
 
-import { getSupabaseClient } from "./supabase";
+import { getBrowserSupabaseClient } from "./supabase";
 import { GraphMutation } from "@/types/mutations";
 
 export interface UserPresence {
@@ -38,7 +38,8 @@ export function joinBoardRealtimeRoom(params: {
   onRemoteMutation?: (message: RealtimeMutationMessage) => void;
 }): RealtimeBoardSession | null {
   const { boardId, currentUser, onPeerPresenceChange, onRemoteMutation } = params;
-  const supabase = getSupabaseClient();
+  // BUG-30 fix: Use browser client factory instead of server client factory in client code
+  const supabase = getBrowserSupabaseClient();
 
   if (!supabase) {
     // If Supabase credentials are not set, return graceful mock/offline session

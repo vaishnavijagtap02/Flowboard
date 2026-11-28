@@ -116,6 +116,16 @@ export function calculateArchitectureDiff(
       if (baseNode.technology !== headNode.technology) {
         changes.technology = { from: baseNode.technology, to: headNode.technology };
       }
+      // BUG-17 fix: also detect changes in description, responsibilities, and properties
+      if (baseNode.description !== headNode.description) {
+        changes.description = { from: baseNode.description, to: headNode.description };
+      }
+      if (JSON.stringify(baseNode.responsibilities) !== JSON.stringify(headNode.responsibilities)) {
+        changes.responsibilities = { from: baseNode.responsibilities, to: headNode.responsibilities };
+      }
+      if (JSON.stringify(baseNode.properties) !== JSON.stringify(headNode.properties)) {
+        changes.properties = { from: baseNode.properties, to: headNode.properties };
+      }
 
       if (Object.keys(changes).length > 0) {
         nodeDiffs.push({ type: "modified", node: headNode, changes });
@@ -130,10 +140,22 @@ export function calculateArchitectureDiff(
     }
   }
 
-  // 3. Detect added edges
+  // 3. Detect added & modified edges
   for (const [id, headEdge] of headEdges) {
     if (!baseEdges.has(id)) {
       edgeDiffs.push({ type: "added", edge: headEdge });
+    } else {
+      // BUG-17b fix: detect edge property changes (relationship, protocol, label)
+      const baseEdge = baseEdges.get(id)!;
+      if (
+        baseEdge.relationship !== headEdge.relationship ||
+        baseEdge.protocol !== headEdge.protocol ||
+        baseEdge.label !== headEdge.label
+      ) {
+        // Edge was modified — report as removed old + added new
+        edgeDiffs.push({ type: "removed", edge: baseEdge });
+        edgeDiffs.push({ type: "added", edge: headEdge });
+      }
     }
   }
 

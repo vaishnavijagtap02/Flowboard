@@ -51,3 +51,27 @@ export function getSupabaseClient(): SupabaseClient | null {
 
   return null;
 }
+
+/**
+ * Returns a request-scoped Supabase client authenticated as the caller when no service role key is used,
+ * so RLS policies (auth.uid() = user_id) are enforced natively.
+ */
+export function getSupabaseClientForUser(accessToken?: string | null): SupabaseClient | null {
+  if (supabaseUrl && supabaseServiceKey) {
+    return getSupabaseClient();
+  }
+  if (supabaseUrl && supabaseAnonKey && accessToken) {
+    return createClient(supabaseUrl, supabaseAnonKey, {
+      global: {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      },
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+      },
+    });
+  }
+  return getSupabaseClient();
+}

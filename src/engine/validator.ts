@@ -91,6 +91,20 @@ export function validateMutation(
         };
       }
 
+      // BUG-15 fix: reject exact duplicate edges (same source, target, relationship)
+      const isDuplicate = edges.some(
+        (e) =>
+          e.source === mutation.edge.source &&
+          e.target === mutation.edge.target &&
+          e.data?.relationship === mutation.edge.relationship
+      );
+      if (isDuplicate) {
+        return {
+          valid: false,
+          reason: `Duplicate edge: ${mutation.edge.source} → ${mutation.edge.target} (${mutation.edge.relationship}) already exists`,
+        };
+      }
+
       return { valid: true };
     }
 

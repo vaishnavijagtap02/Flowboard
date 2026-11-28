@@ -80,13 +80,28 @@ export function validateGraphForArtifacts(
       port = nextDynamicPort++;
     }
 
-    // Check conflict
+    // BUG-06 fix: Re-check the offset port for collisions too, and clamp to valid range
     if (assignedPorts.has(port) && assignedPorts.get(port) !== node.id) {
       const conflictNode = assignedPorts.get(port)!;
+      let offsetPort = port + 1000;
+      // Keep incrementing until we find a free port
+      while (assignedPorts.has(offsetPort)) {
+        offsetPort++;
+      }
       warnings.push(
-        `Port collision detected: Both "${node.name}" and "${conflictNode}" map to host port ${port}. Auto-offsetting "${node.name}" to ${port + 1000}.`
+        `Port collision detected: Both "${node.name}" and "${conflictNode}" map to host port ${port}. Auto-offsetting "${node.name}" to ${offsetPort}.`
       );
-      port = port + 1000;
+      port = offsetPort;
+    }
+
+    // BUG-06b fix: Clamp ports to valid range (1–65535)
+    if (port > 65535) {
+      port = nextDynamicPort;
+      while (assignedPorts.has(port)) {
+        nextDynamicPort++;
+        port = nextDynamicPort;
+      }
+      nextDynamicPort = port + 1;
     }
 
     assignedPorts.set(port, node.id);

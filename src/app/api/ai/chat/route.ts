@@ -76,9 +76,19 @@ export async function POST(req: Request) {
       content: sanitizeText(msg.content).text,
     }));
 
-    // Inject the sanitized (and potentially scoped) graph as context
+    // BUG-29 fix: When sending a pruned subgraph, include the IDs of hidden nodes so
+    // the LLM knows they exist and won't generate colliding ADD_NODE IDs.
+    const subgraphIds = new Set(subgraph.nodes.map((n) => n.id));
+    const hiddenIds = sanitizedGraph.nodes
+      .filter((n) => !subgraphIds.has(n.id))
+      .map((n) => n.id);
+
     const contextHeader = tokenReductionRatio > 0
-      ? `CURRENT ARCHITECTURE GRAPH (Scoped to active components):\n${JSON.stringify(subgraph, null, 2)}`
+      ? `CURRENT ARCHITECTURE GRAPH (Scoped to active components):\n${JSON.stringify(subgraph, null, 2)}${
+          hiddenIds.length > 0
+            ? `\n\nOTHER EXISTING NODE IDS (outside focal scope — do not reuse these IDs in ADD_NODE):\n${JSON.stringify(hiddenIds)}`
+            : ""
+        }`
       : `CURRENT ARCHITECTURE GRAPH:\n${JSON.stringify(sanitizedGraph, null, 2)}`;
 
     messages.push({
@@ -91,7 +101,8 @@ export async function POST(req: Request) {
       const lower = sanitizedMessage.toLowerCase();
       let explanation = "";
       const mutations: GraphMutation[] = [];
-      const DEMO_HEADER = `[DEMONSTRATION ENGINE — Propose-Review-Apply Workflow (OPENAI_API_KEY Unconfigured)]\n\n`;
+      // BUG-31 fix: Mention Gemini as the preferred provider, not just OpenAI
+      const DEMO_HEADER = `[DEMONSTRATION ENGINE — Propose-Review-Apply Workflow (AI API Key Unconfigured)]\n\n`;
 
       if (lower.includes("redis") || lower.includes("cache")) {
         explanation = DEMO_HEADER + "I analyzed your architecture and recommend adding a dedicated Redis in-memory cache to absorb read spikes and offload backend queries. Review the proposal below:";
@@ -162,9 +173,10 @@ export async function POST(req: Request) {
           },
         });
       } else if (lower.includes("bottleneck") || lower.includes("spof") || lower.includes("analyze") || lower.includes("issue") || lower.includes("fix")) {
-        explanation = `${DEMO_HEADER}Architectural Analysis for current system (${sanitizedGraph.nodes.length} components, ${sanitizedGraph.edges.length} connections):\n\n1. **High Availability**: Critical stateful services should be partitioned across availability zones.\n2. **Decoupling**: High-volume synchronous RPCs should leverage an event stream or message queue to protect against cascading failures.\n3. **Edge Ingress**: Client connections should terminate at an API Gateway before reaching internal microservices.\n\n*(Note: Add OPENAI_API_KEY to .env.local to enable live model reasoning on arbitrary prompts!)*`;
+        explanation = `${DEMO_HEADER}Architectural Analysis for current system (${sanitizedGraph.nodes.length} components, ${sanitizedGraph.edges.length} connections):\n\n1. **High Availability**: Critical stateful services should be partitioned across availability zones.\n2. **Decoupling**: High-volume synchronous RPCs should leverage an event stream or message queue to protect against cascading failures.\n3. **Edge Ingress**: Client connections should terminate at an API Gateway before reaching internal microservices.\n\n*(Note: Add \`GEMINI_API_KEY\` (preferred) or \`OPENAI_API_KEY\` to \`.env.local\` to enable live model reasoning on arbitrary prompts!)*`;
       } else {
-        explanation = `${DEMO_HEADER}I reviewed your architecture graph (${sanitizedGraph.nodes.length} components, ${sanitizedGraph.edges.length} connections).\n\n💡 To enable open-ended natural language reasoning with live GPT-4o models, add your \`OPENAI_API_KEY\` to \`.env.local\`.\n\nIn this demonstration environment, you can test the Propose → Review → Apply engine with:\n- "Add a Redis cache"\n- "Add a Kafka queue"\n- "Add an API Gateway"`;
+        // BUG-31 fix: Reference both Gemini and OpenAI as providers
+      explanation = `${DEMO_HEADER}I reviewed your architecture graph (${sanitizedGraph.nodes.length} components, ${sanitizedGraph.edges.length} connections).\n\n💡 To enable open-ended natural language reasoning, add \`GEMINI_API_KEY\` (preferred) or \`OPENAI_API_KEY\` to \`.env.local\`.\n\nIn this demonstration environment, you can test the Propose → Review → Apply engine with:\n- "Add a Redis cache"\n- "Add a Kafka queue"\n- "Add an API Gateway"`;
       }
 
       let fullPayload = explanation;
@@ -196,11 +208,13 @@ export async function POST(req: Request) {
       return response;
     }
 
+    // BUG-11 fix: pass maxTokens from profile to cap output cost
     const result = streamText({
       model: model,
       system: CHAT_SYSTEM_PROMPT,
       messages: messages,
       temperature: profile.temperature,
+      maxOutputTokens: profile.maxTokens,
     });
 
     const response = result.toTextStreamResponse();

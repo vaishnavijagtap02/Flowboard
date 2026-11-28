@@ -33,6 +33,8 @@ export interface ArchitectureReport {
 
 /**
  * Detects cycles in synchronous call paths ("connects_to") using DFS.
+ * BUG-05 fix: Use proper Tarjan-style DFS that finds ALL cycles without
+ * polluting recStack/path across siblings, and reports each cycle exactly once.
  */
 function detectSynchronousCycles(graph: SemanticGraph): ArchitectureIssue[] {
   const issues: ArchitectureIssue[] = [];
@@ -44,13 +46,12 @@ function detectSynchronousCycles(graph: SemanticGraph): ArchitectureIssue[] {
     adj.get(edge.source)!.push({ target: edge.target, edgeId: edge.id });
   }
 
-  const visited = new Set<string>();
-  const recStack = new Set<string>();
-  const path: string[] = [];
-  const edgePath: string[] = [];
+  // Track unique cycles by their sorted node set to avoid duplicate reports
+  const reportedCycles = new Set<string>();
+  const globalVisited = new Set<string>();
 
-  function dfs(u: string): boolean {
-    visited.add(u);
+  function dfs(u: string, recStack: Set<string>, path: string[], edgePath: string[]): void {
+    globalVisited.add(u);
     recStack.add(u);
     path.push(u);
 
@@ -58,25 +59,32 @@ function detectSynchronousCycles(graph: SemanticGraph): ArchitectureIssue[] {
     for (const { target, edgeId } of neighbors) {
       edgePath.push(edgeId);
 
-      if (!visited.has(target)) {
-        if (dfs(target)) return true;
-      } else if (recStack.has(target)) {
-        // Cycle detected
+      if (!recStack.has(target)) {
+        if (!globalVisited.has(target)) {
+          dfs(target, recStack, path, edgePath);
+        }
+      } else {
+        // Cycle detected — extract only the cycle portion
         const cycleStartIndex = path.indexOf(target);
         const cycleNodes = path.slice(cycleStartIndex);
-        cycleNodes.push(target);
+        const cycleKey = [...new Set(cycleNodes)].sort().join(",");
 
-        issues.push({
-          id: `cycle-${u}-${target}`,
-          code: "SYNC_CALL_CYCLE",
-          title: "Circular Synchronous Dependency",
-          message: `Synchronous cycle detected: ${cycleNodes.join(" ➔ ")}. This can lead to distributed deadlocks and cascading timeouts.`,
-          severity: "error",
-          affectedNodeIds: Array.from(new Set(cycleNodes)),
-          affectedEdgeIds: [...edgePath],
-          recommendation: "Decouple synchronous cycles using an asynchronous message queue or event bus.",
-        });
-        return true;
+        if (!reportedCycles.has(cycleKey)) {
+          reportedCycles.add(cycleKey);
+          const cycleDisplay = [...cycleNodes, target];
+          const cycleEdges = edgePath.slice(cycleStartIndex);
+
+          issues.push({
+            id: `cycle-${u}-${target}`,
+            code: "SYNC_CALL_CYCLE",
+            title: "Circular Synchronous Dependency",
+            message: `Synchronous cycle detected: ${cycleDisplay.join(" ➔ ")}. This can lead to distributed deadlocks and cascading timeouts.`,
+            severity: "error",
+            affectedNodeIds: Array.from(new Set(cycleNodes)),
+            affectedEdgeIds: [...cycleEdges],
+            recommendation: "Decouple synchronous cycles using an asynchronous message queue or event bus.",
+          });
+        }
       }
 
       edgePath.pop();
@@ -84,12 +92,11 @@ function detectSynchronousCycles(graph: SemanticGraph): ArchitectureIssue[] {
 
     recStack.delete(u);
     path.pop();
-    return false;
   }
 
   for (const node of graph.nodes) {
-    if (!visited.has(node.id)) {
-      dfs(node.id);
+    if (!globalVisited.has(node.id)) {
+      dfs(node.id, new Set<string>(), [], []);
     }
   }
 
@@ -203,7 +210,11 @@ function checkResilienceAndTopology(graph: SemanticGraph): ArchitectureIssue[] {
     }
 
     // Check for queue with no consumers
-    if (node.type === "queue" && outCount === 0 && inCount > 0) {
+    // BUG-16 fix: also count incoming "subscribes_to" edges (worker→queue pattern)
+    const subscriberCount = graph.edges.filter(
+      (e) => e.target === node.id && e.relationship === "subscribes_to"
+    ).length;
+    if (node.type === "queue" && outCount === 0 && subscriberCount === 0 && inCount > 0) {
       issues.push({
         id: `queue-no-consumer-${node.id}`,
         code: "QUEUE_WITHOUT_CONSUMER",

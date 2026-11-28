@@ -23,6 +23,7 @@ import {
 import { useAuth } from "@/context/AuthContext";
 import { useUIStore } from "@/stores/uiStore";
 import { ARCHITECTURE_TEMPLATES } from "@/lib/templates";
+import { getApiAuthHeaders } from "@/lib/clientAuth";
 
 interface BoardItem {
   id: string;
@@ -64,8 +65,11 @@ export default function DashboardPage() {
   useEffect(() => {
     let ignore = false;
     async function loadBoards() {
+      if (authLoading) return;
+      if (isConfigured && !user) return;
       try {
-        const res = await fetch("/api/boards");
+        const authHeaders = await getApiAuthHeaders();
+        const res = await fetch("/api/boards", { headers: authHeaders });
         const data = await res.json();
         if (ignore) return;
         if (data.success) {
@@ -88,7 +92,7 @@ export default function DashboardPage() {
     return () => {
       ignore = true;
     };
-  }, [refreshTrigger]);
+  }, [refreshTrigger, authLoading, isConfigured, user]);
 
   const handleRetry = () => {
     setLoading(true);
@@ -112,7 +116,11 @@ export default function DashboardPage() {
     if (!confirm("Are you sure you want to delete this architecture board?")) return;
 
     try {
-      const res = await fetch(`/api/boards?id=${id}`, { method: "DELETE" });
+      const authHeaders = await getApiAuthHeaders();
+      const res = await fetch(`/api/boards?id=${id}`, {
+        method: "DELETE",
+        headers: authHeaders,
+      });
       const data = await res.json();
       if (data.success) {
         setBoards((prev) => prev.filter((b) => b.id !== id));
@@ -135,9 +143,10 @@ export default function DashboardPage() {
       : { nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } };
 
     try {
+      const authHeaders = await getApiAuthHeaders();
       const res = await fetch("/api/boards/save", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({
           boardId,
           name: newBoardName.trim(),

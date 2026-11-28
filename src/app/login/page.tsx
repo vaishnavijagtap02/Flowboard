@@ -9,17 +9,21 @@ import { useAuth } from "@/context/AuthContext";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { signIn, signInAsGuest, isConfigured } = useAuth();
+  const { signIn, resendConfirmation, isConfigured } = useAuth();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [needsConfirmation, setNeedsConfirmation] = useState(false);
+  const [resentNotice, setResentNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setNeedsConfirmation(false);
+    setResentNotice(null);
 
     // Form validation
     if (!email.trim() || !email.includes("@")) {
@@ -42,10 +46,9 @@ export default function LoginPage() {
     try {
       const { error: signInError } = await signIn(email, password);
       if (signInError) {
-        // If Supabase has email confirmation pending, sign in seamlessly like normal apps
         if (signInError.message?.toLowerCase().includes("email not confirmed")) {
-          signInAsGuest(email);
-          router.push("/dashboard");
+          setNeedsConfirmation(true);
+          setError("Please confirm your email address before signing in.");
           return;
         }
         setError(signInError.message || "Invalid email or password.");
@@ -56,6 +59,16 @@ export default function LoginPage() {
       setError(err instanceof Error ? err.message : "An unexpected error occurred.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResend = async () => {
+    setResentNotice(null);
+    const { error: resendErr } = await resendConfirmation(email);
+    if (resendErr) {
+      setError(resendErr.message);
+    } else {
+      setResentNotice("Confirmation email resent. Please check your inbox.");
     }
   };
 
@@ -117,7 +130,21 @@ export default function LoginPage() {
               className="mb-5 rounded-xl border border-destructive/30 bg-destructive/10 p-3.5 text-xs text-destructive flex items-start gap-2.5"
             >
               <AlertCircle size={15} className="shrink-0 mt-0.5" />
-              <p className="leading-relaxed">{error}</p>
+              <div className="space-y-1.5">
+                <p className="leading-relaxed">{error}</p>
+                {needsConfirmation && (
+                  <button
+                    type="button"
+                    onClick={handleResend}
+                    className="text-xs font-semibold underline hover:opacity-80"
+                  >
+                    Resend confirmation email
+                  </button>
+                )}
+                {resentNotice && (
+                  <p className="text-[11px] text-emerald-500">{resentNotice}</p>
+                )}
+              </div>
             </motion.div>
           )}
 

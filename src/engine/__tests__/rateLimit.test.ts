@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach } from "vitest";
+// BUG-32 fix: Remove unused import 'beforeEach'
+import { describe, it, expect } from "vitest";
 import { checkRateLimit, getClientIp, createRateLimitResponse } from "@/lib/rateLimit";
 import { getModelProfile, MODEL_PROFILES } from "@/lib/models";
 

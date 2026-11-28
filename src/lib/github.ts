@@ -6,11 +6,12 @@ import { Octokit } from "@octokit/rest";
 
 /**
  * Returns an authenticated Octokit instance.
- * Prioritizes the explicitly passed token (e.g. from user session/header),
- * falling back to process.env.GITHUB_TOKEN.
+ * BUG-23 fix: Only use the explicitly passed user token. NEVER fall back to
+ * the server's GITHUB_TOKEN for anonymous callers — that would let any
+ * unauthenticated user read private repos and create PRs with the server's token.
  */
 export function getGitHubClient(tokenOverride?: string): Octokit | null {
-  const token = tokenOverride || process.env.GITHUB_TOKEN;
+  const token = tokenOverride;
   if (!token) return null;
 
   return new Octokit({
@@ -33,7 +34,7 @@ export async function verifyGitHubAuth(token?: string): Promise<{
   if (!octokit) {
     return {
       success: false,
-      error: "No GitHub token provided. Set GITHUB_TOKEN in .env.local or pass 'x-github-token' header.",
+      error: "No GitHub token provided. Pass the user's PAT via 'x-github-token' header.",
     };
   }
 

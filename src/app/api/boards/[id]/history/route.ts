@@ -3,23 +3,41 @@
 
 import { z } from "zod";
 import { getBoardHistory, rollbackBoardVersion } from "@/lib/storage";
+import { resolveRequestAuth } from "@/lib/authServer";
 
 const RollbackSchema = z.object({
   version: z.number().int().positive(),
 });
 
 export async function GET(
-  _req: Request,
+  req: Request,
   props: { params: Promise<{ id: string }> }
 ) {
   try {
+    const auth = await resolveRequestAuth(req);
+    if (auth.isSupabaseMode && (!auth.authenticated || !auth.userId)) {
+      return Response.json(
+        { success: false, error: "Authentication required", code: "UNAUTHORIZED" },
+        { status: 401 }
+      );
+    }
+
     const { id } = await props.params;
 
     if (!id) {
-      return Response.json({ error: "Missing board ID", code: "BAD_REQUEST" }, { status: 400 });
+      return Response.json(
+        { success: false, error: "Missing board ID", code: "BAD_REQUEST" },
+        { status: 400 }
+      );
     }
 
-    const { history } = await getBoardHistory(id);
+    const { history, forbidden } = await getBoardHistory(id, auth.userId, auth.accessToken);
+    if (forbidden) {
+      return Response.json(
+        { success: false, error: "Forbidden", code: "FORBIDDEN" },
+        { status: 403 }
+      );
+    }
 
     return Response.json({
       success: true,
@@ -28,7 +46,7 @@ export async function GET(
   } catch (error) {
     console.error("Get Board History Error:", error);
     return Response.json(
-      { error: "Internal server error fetching history", code: "INTERNAL_ERROR" },
+      { success: false, error: "Internal server error fetching history", code: "INTERNAL_ERROR" },
       { status: 500 }
     );
   }
@@ -39,6 +57,14 @@ export async function POST(
   props: { params: Promise<{ id: string }> }
 ) {
   try {
+    const auth = await resolveRequestAuth(req);
+    if (auth.isSupabaseMode && (!auth.authenticated || !auth.userId)) {
+      return Response.json(
+        { success: false, error: "Authentication required", code: "UNAUTHORIZED" },
+        { status: 401 }
+      );
+    }
+
     const { id } = await props.params;
     const raw = await req.json();
     const parsed = RollbackSchema.safeParse(raw);
@@ -46,6 +72,7 @@ export async function POST(
     if (!parsed.success) {
       return Response.json(
         {
+          success: false,
           error: "Validation error",
           code: "VALIDATION_ERROR",
           details: parsed.error.issues.map((i) => i.message).join("; "),
@@ -54,11 +81,27 @@ export async function POST(
       );
     }
 
-    const result = await rollbackBoardVersion(id, parsed.data.version);
+    const result = await rollbackBoardVersion(
+      id,
+      parsed.data.version,
+      auth.userId,
+      auth.accessToken
+    );
+
+    if (result.forbidden) {
+      return Response.json(
+        { success: false, error: "Forbidden", code: "FORBIDDEN" },
+        { status: 403 }
+      );
+    }
 
     if (!result.success) {
       return Response.json(
-        { error: `Version ${parsed.data.version} not found for board`, code: "NOT_FOUND" },
+        {
+          success: false,
+          error: `Version ${parsed.data.version} not found for board`,
+          code: "NOT_FOUND",
+        },
         { status: 404 }
       );
     }
@@ -70,7 +113,7 @@ export async function POST(
   } catch (error) {
     console.error("Rollback Board Error:", error);
     return Response.json(
-      { error: "Internal server error rolling back version", code: "INTERNAL_ERROR" },
+      { success: false, error: "Internal server error rolling back version", code: "INTERNAL_ERROR" },
       { status: 500 }
     );
   }

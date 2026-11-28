@@ -1,6 +1,6 @@
 // CanvasArea — Main React Flow canvas wrapper.
 // Handles drag-to-add, node/edge events, viewport tracking, keyboard shortcuts,
-// dark obsidian grid background, and empty state blueprint prompt.
+// scoped localStorage + server autosave, and empty state blueprint prompt.
 
 "use client";
 
@@ -15,7 +15,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { nanoid } from "nanoid";
-import { Sparkles, Layers } from "lucide-react";
+import { Sparkles } from "lucide-react";
 
 import { nodeTypes } from "@/components/canvas/nodes";
 import { edgeTypes } from "@/components/edges/SemanticEdge";
@@ -23,25 +23,63 @@ import { FloatingNodePalette } from "@/components/canvas/FloatingNodePalette";
 import { useCanvasStore } from "@/stores/canvasStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useChatStore } from "@/stores/chatStore";
-import type { FlowNode, FlowEdge } from "@/types/canvas";
+import { useAuth } from "@/context/AuthContext";
+import { getApiAuthHeaders, getLocalWorkspaceId } from "@/lib/clientAuth";
+import type { FlowNode, FlowEdge, ViewportState } from "@/types/canvas";
 import type { NodeType } from "@/types/semantic";
-import { NODE_TYPE_CONFIG } from "@/lib/constants";
-import { AUTO_SAVE_DEBOUNCE_MS } from "@/lib/constants";
+import { NODE_TYPE_CONFIG, AUTO_SAVE_DEBOUNCE_MS } from "@/lib/constants";
 import { ARCHITECTURE_TEMPLATES } from "@/lib/templates";
 
-export function CanvasArea() {
+function computeCanvasFingerprint(
+  boardTitle: string,
+  nodes: FlowNode[],
+  edges: FlowEdge[]
+): string {
+  return JSON.stringify({
+    boardTitle,
+    nodes: nodes.map((n) => ({
+      id: n.id,
+      type: n.type,
+      position: n.position,
+      data: n.data,
+    })),
+    edges: edges.map((e) => ({
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      data: e.data,
+    })),
+  });
+}
+
+export function CanvasArea({
+  boardId = null,
+  isDemo = false,
+}: {
+  boardId?: string | null;
+  isDemo?: boolean;
+}) {
   const reactFlowWrapper = useRef<HTMLDivElement>(null);
   const reactFlowInstance = useRef<ReactFlowInstance<FlowNode, FlowEdge> | null>(null);
+  const hydratedScopeRef = useRef<string | null>(null);
+  const lastSavedFingerprintRef = useRef<string | null>(null);
+
+  const { user, loading: authLoading } = useAuth();
 
   // Canvas store
+  const boardTitle = useCanvasStore((s) => s.boardTitle);
   const nodes = useCanvasStore((s) => s.nodes);
   const edges = useCanvasStore((s) => s.edges);
+  const viewport = useCanvasStore((s) => s.viewport);
   const onNodesChange = useCanvasStore((s) => s.onNodesChange);
   const onEdgesChange = useCanvasStore((s) => s.onEdgesChange);
   const onConnect = useCanvasStore((s) => s.onConnect);
   const addNode = useCanvasStore((s) => s.addNode);
   const setViewport = useCanvasStore((s) => s.setViewport);
   const loadTemplate = useCanvasStore((s) => s.loadTemplate);
+  const setBoardContext = useCanvasStore((s) => s.setBoardContext);
+  const setGraphState = useCanvasStore((s) => s.setGraphState);
+  const setSaveStatus = useCanvasStore((s) => s.setSaveStatus);
   const saveToLocalStorage = useCanvasStore((s) => s.saveToLocalStorage);
   const loadFromLocalStorage = useCanvasStore((s) => s.loadFromLocalStorage);
 
@@ -53,22 +91,209 @@ export function CanvasArea() {
   const setChatOpen = useUIStore((s) => s.setChatOpen);
   const sendMessage = useChatStore((s) => s.sendMessage);
 
-  // Load saved state on mount (or load template if completely empty)
-  useEffect(() => {
-    const loaded = loadFromLocalStorage();
-    if (!loaded && nodes.length === 0) {
-      // Load initial e-commerce blueprint so user immediately sees a wow experience
-      loadTemplate("ecommerce");
-    }
-  }, [loadFromLocalStorage, loadTemplate, nodes.length]);
+  const scopeKey = isDemo ? "demo" : boardId || "scratch";
+  const userScope = user?.id || getLocalWorkspaceId();
 
-  // Auto-save with debounce
+  // BUG-24 & BUG-02 fix: Coordinated single-shot initialization per boardId / demo mode.
+  // Never re-runs on nodes.length changes, preventing template resets and overwrites.
   useEffect(() => {
-    const timeout = setTimeout(() => {
-      saveToLocalStorage();
+    if (!isDemo && authLoading) return;
+
+    let cancelled = false;
+    hydratedScopeRef.current = null;
+
+    async function initializeWorkspace() {
+      if (isDemo) {
+        setBoardContext("demo", "demo");
+        useChatStore.getState().clearMessages();
+        loadTemplate("ecommerce");
+        setSaveStatus("saved");
+        const state = useCanvasStore.getState();
+        lastSavedFingerprintRef.current = computeCanvasFingerprint(
+          state.boardTitle,
+          state.nodes,
+          state.edges
+        );
+        hydratedScopeRef.current = "demo";
+        return;
+      }
+
+      setBoardContext(boardId, userScope);
+
+      if (boardId) {
+        try {
+          const authHeaders = await getApiAuthHeaders();
+          const res = await fetch(`/api/boards/${encodeURIComponent(boardId)}`, {
+            headers: authHeaders,
+          });
+          if (cancelled) return;
+
+          if (res.ok) {
+            const data = await res.json();
+            if (cancelled) return;
+            if (data.success && data.state?.canvasData) {
+              const canvas = data.state.canvasData as {
+                nodes?: FlowNode[];
+                edges?: FlowEdge[];
+                viewport?: ViewportState;
+              };
+              const nextTitle = data.board?.name || "Architecture Board";
+              const nextNodes = canvas.nodes || [];
+              const nextEdges = canvas.edges || [];
+              setGraphState({
+                boardId,
+                title: nextTitle,
+                nodes: nextNodes,
+                edges: nextEdges,
+                viewport: canvas.viewport,
+                markSaved: true,
+              });
+
+              const chatMessages = data.state.chatData?.messages;
+              if (Array.isArray(chatMessages)) {
+                useChatStore.getState().setMessages(chatMessages);
+              } else {
+                useChatStore.getState().clearMessages();
+              }
+
+              saveToLocalStorage(boardId);
+              lastSavedFingerprintRef.current = computeCanvasFingerprint(
+                nextTitle,
+                nextNodes,
+                nextEdges
+              );
+              hydratedScopeRef.current = boardId;
+              return;
+            }
+          }
+        } catch (err) {
+          console.error("Failed to load board by ID:", err);
+        }
+
+        if (cancelled) return;
+        // Fallback to board-scoped localStorage draft if server unavailable
+        useChatStore.getState().clearMessages();
+        const loadedDraft = loadFromLocalStorage(boardId);
+        if (!loadedDraft) {
+          setGraphState({
+            boardId,
+            nodes: [],
+            edges: [],
+            markSaved: true,
+          });
+        }
+        const state = useCanvasStore.getState();
+        lastSavedFingerprintRef.current = computeCanvasFingerprint(
+          state.boardTitle,
+          state.nodes,
+          state.edges
+        );
+        hydratedScopeRef.current = boardId;
+        return;
+      }
+
+      // Scratchpad (/board with no ?id=): load scratch localStorage once, else starter template
+      const loaded = loadFromLocalStorage(null);
+      if (!loaded) {
+        useChatStore.getState().clearMessages();
+        loadTemplate("ecommerce");
+        setSaveStatus("saved");
+      }
+      const state = useCanvasStore.getState();
+      lastSavedFingerprintRef.current = computeCanvasFingerprint(
+        state.boardTitle,
+        state.nodes,
+        state.edges
+      );
+      hydratedScopeRef.current = "scratch";
+    }
+
+    void initializeWorkspace();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    boardId,
+    isDemo,
+    userScope,
+    authLoading,
+    setBoardContext,
+    setGraphState,
+    setSaveStatus,
+    loadTemplate,
+    loadFromLocalStorage,
+    saveToLocalStorage,
+  ]);
+
+  // BUG-25 & BUG-02 fix: Debounced autosave to BOTH scoped localStorage and POST /api/boards/save
+  useEffect(() => {
+    if (isDemo) return;
+    if (hydratedScopeRef.current !== scopeKey) return;
+
+    const fingerprint = computeCanvasFingerprint(boardTitle, nodes, edges);
+    if (fingerprint === lastSavedFingerprintRef.current) {
+      return;
+    }
+
+    setSaveStatus("unsaved");
+    let cancelled = false;
+
+    const timeout = setTimeout(async () => {
+      saveToLocalStorage(boardId);
+
+      if (!boardId) {
+        if (!cancelled) {
+          lastSavedFingerprintRef.current = fingerprint;
+          setSaveStatus("saved");
+        }
+        return;
+      }
+
+      setSaveStatus("saving");
+      try {
+        const authHeaders = await getApiAuthHeaders();
+        const messages = useChatStore.getState().messages;
+        const res = await fetch("/api/boards/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...authHeaders },
+          body: JSON.stringify({
+            boardId,
+            name: boardTitle,
+            canvasData: { nodes, edges, viewport },
+            chatData: { messages },
+            summary: "Auto-saved canvas changes",
+          }),
+        });
+        if (cancelled) return;
+        const data = await res.json();
+        if (res.ok && data.success) {
+          lastSavedFingerprintRef.current = fingerprint;
+          setSaveStatus("saved");
+        } else {
+          setSaveStatus("error");
+        }
+      } catch {
+        if (!cancelled) {
+          setSaveStatus("error");
+        }
+      }
     }, AUTO_SAVE_DEBOUNCE_MS);
-    return () => clearTimeout(timeout);
-  }, [nodes, edges, saveToLocalStorage]);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+    };
+  }, [
+    boardId,
+    isDemo,
+    scopeKey,
+    boardTitle,
+    nodes,
+    edges,
+    viewport,
+    saveToLocalStorage,
+    setSaveStatus,
+  ]);
 
   // Global Keyboard Shortcuts
   useEffect(() => {

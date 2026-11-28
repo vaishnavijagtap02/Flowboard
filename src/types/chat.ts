@@ -13,5 +13,6 @@ export interface ChatMessage {
   content: string;
   mutationPlan?: AIMutationPlan;
   status: "pending" | "streaming" | "complete" | "approved" | "rejected";
+  rejectionNote?: string;
   timestamp: number;
 }

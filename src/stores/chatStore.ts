@@ -15,8 +15,8 @@ interface ChatStore {
   updateMessage: (id: string, updates: Partial<ChatMessage>) => void;
   sendMessage: (content: string) => Promise<void>;
   setPendingPlan: (plan: AIMutationPlan | null) => void;
-  approvePlan: () => void;
-  rejectPlan: () => void;
+  approvePlan: (messageId?: string) => void;
+  rejectPlan: (messageId?: string) => void;
   clearMessages: () => void;
 }
 
@@ -37,34 +37,72 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 
   clearMessages: () => set({ messages: [], pendingPlan: null, isStreaming: false }),
 
-  approvePlan: () => {
-    const { pendingPlan } = get();
-    if (!pendingPlan) return;
+  // BUG-20 fix: approvePlan now takes an optional messageId to approve a specific plan.
+  // BUG-21 fix: Check mutation results and only mark as "approved" if at least one mutation was applied.
+  // BUG-22 fix: If pendingPlan is null (after reload), recover from the message's mutationPlan.
+  approvePlan: (messageId?: string) => {
+    const { pendingPlan, messages } = get();
     
+    // Find the specific message to approve
+    let targetMessage: typeof messages[0] | undefined;
+    if (messageId) {
+      targetMessage = messages.find(m => m.id === messageId && m.type === "mutation_plan" && m.status === "pending");
+    } else {
+      // Fall back: find the first pending mutation_plan message
+      targetMessage = messages.find(m => m.type === "mutation_plan" && m.status === "pending");
+    }
+
+    if (!targetMessage) return;
+
+    // Use the message's own mutationPlan (BUG-22: works even if pendingPlan is null after reload)
+    const planToApply = targetMessage.mutationPlan || pendingPlan;
+    if (!planToApply) return;
+
     // Apply mutations via canvas store (delegates to engine layer)
     const applyMutations = useCanvasStore.getState().applyMutations;
-    applyMutations(pendingPlan);
-    
-    // Update the message status to approved
+    const result = applyMutations(planToApply);
+
+    // BUG-21: Only mark as "approved" if at least one mutation was successfully applied
+    const wasSuccessful = result.applied.length > 0;
+    const newStatus = wasSuccessful ? ("approved" as const) : ("rejected" as const);
+    const rejectionNote =
+      result.rejected.length > 0
+        ? result.rejected.map((r) => r.reason).join("; ")
+        : undefined;
+
+    // BUG-20b: Only update THIS specific message's status, not all pending messages
     set((state) => ({
-      pendingPlan: null,
-      messages: state.messages.map(m => 
-        m.type === "mutation_plan" && m.status === "pending" 
-          ? { ...m, status: "approved" as const }
+      pendingPlan: state.pendingPlan === planToApply ? null : state.pendingPlan,
+      messages: state.messages.map((m) =>
+        m.id === targetMessage!.id
+          ? { ...m, status: newStatus, rejectionNote }
           : m
-      )
+      ),
     }));
   },
 
-  rejectPlan: () => {
-    set((state) => ({
-      pendingPlan: null,
-      messages: state.messages.map(m => 
-        m.type === "mutation_plan" && m.status === "pending" 
-          ? { ...m, status: "rejected" as const }
-          : m
-      )
-    }));
+  rejectPlan: (messageId?: string) => {
+    set((state) => {
+      const targetMessage = messageId
+        ? state.messages.find(
+            (m) => m.id === messageId && m.type === "mutation_plan" && m.status === "pending"
+          )
+        : state.messages.find(
+            (m) => m.type === "mutation_plan" && m.status === "pending"
+          );
+
+      if (!targetMessage) return state;
+
+      return {
+        pendingPlan:
+          state.pendingPlan === targetMessage.mutationPlan ? null : state.pendingPlan,
+        messages: state.messages.map((m) =>
+          m.id === targetMessage.id
+            ? { ...m, status: "rejected" as const }
+            : m
+        ),
+      };
+    });
   },
 
   sendMessage: async (content: string) => {

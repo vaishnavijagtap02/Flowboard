@@ -34,6 +34,17 @@ export async function POST(req: Request) {
 
     const { owner, repo, path, ref } = parsed.data;
 
+    // BUG-19 & BUG-23 fix: Require user-supplied token header (never fall back to server GITHUB_TOKEN)
+    if (!tokenHeader) {
+      return Response.json(
+        {
+          error: "GitHub token required. Pass your personal access token in the 'x-github-token' header.",
+          code: "UNAUTHORIZED",
+        },
+        { status: 401 }
+      );
+    }
+
     try {
       timing.start("github_fetch");
       const { content, sha } = await fetchFileFromRepo({

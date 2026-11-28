@@ -4,7 +4,7 @@
 > *Map distributed topologies, audit system anti-patterns with real-time static analysis, and collaborate with a safe human-in-the-loop AI copilot that compiles diagrams into deployable infrastructure artifacts.*
 
 [![CI Pipeline](https://img.shields.io/badge/CI-Passing-emerald?style=for-the-badge&logo=github-actions)](https://github.com/vaishnavijagtap02/Flowboard/actions)
-[![Tests](https://img.shields.io/badge/Tests-24%20passing-emerald?style=for-the-badge&logo=vitest)](https://vitest.dev/)
+[![Tests](https://img.shields.io/badge/Tests-29%20passing-emerald?style=for-the-badge&logo=vitest)](https://vitest.dev/)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16.3-black?style=for-the-badge&logo=next.js)](https://nextjs.org/)
 [![React 19](https://img.shields.io/badge/React-19.2-blue?style=for-the-badge&logo=react)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0-3178C6?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org/)
@@ -78,7 +78,7 @@ flowchart TD
   * **Circular Call Graphs**: Detection of cyclic dependencies causing distributed deadlocks.
 
 ### 4. Zero-Config Sandbox Mode & Graceful Degradation
-* Designed to work completely out-of-the-box. If `OPENAI_API_KEY` or `NEXT_PUBLIC_SUPABASE_URL` are not provided, Flowboard automatically switches to a local deterministic simulation engine and localStorage persistence, allowing interviewers and visitors to explore the entire workflow with zero setup.
+* Designed to work completely out-of-the-box. If `GEMINI_API_KEY`, `OPENAI_API_KEY`, or `NEXT_PUBLIC_SUPABASE_URL` are not provided, Flowboard automatically switches to a local deterministic simulation engine and scoped `localStorage` persistence, allowing interviewers and visitors to explore the entire workflow with zero setup.
 
 ---
 
@@ -90,8 +90,8 @@ flowchart TD
 | **Canvas & Layout** | `@xyflow/react` (React Flow 12), `dagre` (Hierarchical auto-layout) |
 | **State Management** | `zustand 5` (Decoupled Visual, Semantic, and UI stores) |
 | **Styling & Motion** | Tailwind CSS v4, Framer Motion, Base UI, Lucide Icons |
-| **AI Integration** | Vercel AI SDK (`ai`), OpenAI API, Zod Schema Validation |
-| **Database & Auth** | Supabase (PostgreSQL, Realtime, Session Auth) + LocalStorage Fallback |
+| **AI Integration** | Vercel AI SDK (`ai`), Gemini / OpenAI API, Zod Schema Validation |
+| **Database & Auth** | Supabase (PostgreSQL, Session Auth, Versioned Snapshots) + LocalStorage Fallback |
 | **Developer Tooling** | ESLint 9 (Strict Next core-web-vitals & TypeScript config) |
 
 ---
@@ -134,7 +134,8 @@ cp .env.example .env.local
 
 Fill in the optional credentials:
 ```env
-# Optional: Enables live OpenAI LLM streaming copilot
+# Optional: Enables live AI LLM streaming copilot (Gemini preferred, or OpenAI)
+GEMINI_API_KEY=...
 OPENAI_API_KEY=sk-...
 
 # Optional: Enables cloud persistence and multi-user authentication
@@ -150,7 +151,7 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 ### 4. Build & Verify
 ```bash
-# Run automated test suite (20 unit tests)
+# Run automated test suite (29 unit tests)
 npm test
 
 # Type check

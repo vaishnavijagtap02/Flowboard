@@ -1,6 +1,13 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState, useMemo } from "react";
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  useMemo,
+  useSyncExternalStore,
+} from "react";
 import type { User, Session } from "@supabase/supabase-js";
 import { getBrowserSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 
@@ -10,10 +17,47 @@ interface AuthContextType {
   loading: boolean;
   isConfigured: boolean;
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
-  signUp: (email: string, password: string) => Promise<{ error: Error | null; user?: User | null }>;
+  signUp: (
+    email: string,
+    password: string
+  ) => Promise<{ error: Error | null; user?: User | null; session?: Session | null }>;
   resendConfirmation: (email: string) => Promise<{ error: Error | null }>;
   signInAsGuest: (email?: string) => void;
   signOut: () => Promise<void>;
+}
+
+const GUEST_STORAGE_KEY = "flowboard_guest_user";
+const guestListeners = new Set<() => void>();
+
+function notifyGuestListeners() {
+  for (const listener of guestListeners) {
+    listener();
+  }
+}
+
+function subscribeGuestStore(listener: () => void) {
+  guestListeners.add(listener);
+  const handleStorage = (e: StorageEvent) => {
+    if (e.key === GUEST_STORAGE_KEY) listener();
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("storage", handleStorage);
+  }
+  return () => {
+    guestListeners.delete(listener);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("storage", handleStorage);
+    }
+  };
+}
+
+function getGuestSnapshot(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(GUEST_STORAGE_KEY);
+}
+
+function getGuestServerSnapshot(): string | null {
+  return null;
 }
 
 const AuthContext = createContext<AuthContextType>({
@@ -33,52 +77,60 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     () => isSupabaseConfigured() && Boolean(getBrowserSupabaseClient()),
     []
   );
-  const [user, setUser] = useState<User | null>(null);
+
+  // BUG-26 fix: Read local guest state via useSyncExternalStore (no setState in effect, hydration-safe).
+  const rawGuestJson = useSyncExternalStore(
+    subscribeGuestStore,
+    getGuestSnapshot,
+    getGuestServerSnapshot
+  );
+
+  const guestUser = useMemo<User | null>(() => {
+    // Only allow guest users when Supabase Auth is NOT configured
+    if (configured || !rawGuestJson) return null;
+    try {
+      return JSON.parse(rawGuestJson) as User;
+    } catch {
+      return null;
+    }
+  }, [configured, rawGuestJson]);
+
+  const [supabaseUser, setSupabaseUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(() => configured);
 
   useEffect(() => {
-    // Check if there is an active local/guest session
-    if (typeof window !== "undefined") {
-      const savedGuest = localStorage.getItem("flowboard_guest_user");
-      if (savedGuest) {
-        try {
-          const parsed = JSON.parse(savedGuest);
-          setUser(parsed);
-          setLoading(false);
-          return;
-        } catch {
-          // ignore corrupted data
-        }
-      }
-    }
-
-    if (!configured) {
-      setLoading(false);
-      return;
-    }
+    if (!configured) return;
 
     const supabase = getBrowserSupabaseClient();
-    if (!supabase) {
-      setLoading(false);
-      return;
+    if (!supabase) return;
+
+    // Clear any stale local guest session whenever Supabase Auth is configured
+    if (typeof window !== "undefined") {
+      localStorage.removeItem(GUEST_STORAGE_KEY);
+      notifyGuestListeners();
     }
 
-    // Get current session
-    supabase.auth.getSession().then(({ data: { session }, error }) => {
-      if (!error && session) {
-        setSession(session);
-        setUser(session.user);
+    supabase.auth.getSession().then(({ data: { session: supabaseSession }, error }) => {
+      if (!error && supabaseSession) {
+        setSession(supabaseSession);
+        setSupabaseUser(supabaseSession.user);
+      } else {
+        setSession(null);
+        setSupabaseUser(null);
       }
       setLoading(false);
     });
 
-    // Listen for auth changes
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
-      setUser(session?.user ?? null);
+    } = supabase.auth.onAuthStateChange((_event, newSession) => {
+      if (typeof window !== "undefined") {
+        localStorage.removeItem(GUEST_STORAGE_KEY);
+        notifyGuestListeners();
+      }
+      setSession(newSession);
+      setSupabaseUser(newSession?.user ?? null);
       setLoading(false);
     });
 
@@ -110,7 +162,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return { error };
     }
 
-    setUser(data.user);
+    if (typeof window !== "undefined") {
+      localStorage.removeItem(GUEST_STORAGE_KEY);
+      notifyGuestListeners();
+    }
+
+    setSupabaseUser(data.user);
     setSession(data.session);
     return { error: null };
   };
@@ -146,9 +203,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return { error };
     }
 
-    setUser(data.user);
+    if (typeof window !== "undefined") {
+      localStorage.removeItem(GUEST_STORAGE_KEY);
+      notifyGuestListeners();
+    }
+
+    setSupabaseUser(data.session ? data.user : null);
     setSession(data.session);
-    return { error: null, user: data.user };
+    return { error: null, user: data.user, session: data.session };
   };
 
   const resendConfirmation = async (email: string) => {
@@ -186,9 +248,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signInAsGuest = (email?: string) => {
+    // Never create a guest session when real Supabase Auth is enabled
+    if (configured) return;
+
     const targetEmail = email?.trim() || "architect@flowboard.dev";
-    const guestUser = {
-      id: "guest-user",
+    const uniqueId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? `guest-${crypto.randomUUID()}`
+        : `guest-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+    const guest = {
+      id: uniqueId,
       email: targetEmail,
       aud: "authenticated",
       role: "authenticated",
@@ -197,19 +267,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user_metadata: { name: targetEmail.split("@")[0] },
     } as unknown as User;
 
-    setUser(guestUser);
     if (typeof window !== "undefined") {
-      localStorage.setItem("flowboard_guest_user", JSON.stringify(guestUser));
+      localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(guest));
+      notifyGuestListeners();
     }
   };
 
   const signOut = async () => {
     if (typeof window !== "undefined") {
-      localStorage.removeItem("flowboard_guest_user");
+      localStorage.removeItem(GUEST_STORAGE_KEY);
+      notifyGuestListeners();
     }
 
     if (!configured) {
-      setUser(null);
+      setSupabaseUser(null);
       setSession(null);
       return;
     }
@@ -218,9 +289,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (supabase) {
       await supabase.auth.signOut();
     }
-    setUser(null);
+    setSupabaseUser(null);
     setSession(null);
   };
+
+  const user = configured ? supabaseUser : guestUser;
 
   return (
     <AuthContext.Provider
